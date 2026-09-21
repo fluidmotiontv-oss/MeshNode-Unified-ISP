@@ -1,0 +1,6 @@
+{
+  "name": "Sovereign Mesh",
+  "description": "Sovereign ISP Mesh Node with routing, decentralized DNS, bandwidth transit accounting, IPFS caching, and interactive 3D WebGL mesh topology viewer.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

@@ -1,0 +1,619 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no">
+    <title>Sovereign Mesh WebGL Topology</title>
+    <style>
+        * {
+            box-sizing: border-box;
+            margin: 0;
+            padding: 0;
+            user-select: none;
+            -webkit-user-select: none;
+        }
+        body, html {
+            width: 100%;
+            height: 100%;
+            overflow: hidden;
+            background-color: #070B12;
+            font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, monospace, sans-serif;
+            color: #F8FAFC;
+        }
+        #canvas-container {
+            position: absolute;
+            top: 0;
+            left: 0;
+            width: 100%;
+            height: 100%;
+        }
+        canvas {
+            display: block;
+            width: 100%;
+            height: 100%;
+        }
+        .hud-overlay {
+            position: absolute;
+            top: 12px;
+            left: 12px;
+            pointer-events: none;
+            display: flex;
+            flex-direction: column;
+            gap: 4px;
+            z-index: 10;
+        }
+        .hud-badge {
+            background: rgba(15, 23, 42, 0.75);
+            border: 1px solid rgba(0, 240, 255, 0.3);
+            border-radius: 6px;
+            padding: 4px 8px;
+            font-size: 10px;
+            letter-spacing: 0.8px;
+            color: #00F0FF;
+            text-transform: uppercase;
+            font-weight: 600;
+            backdrop-filter: blur(4px);
+            display: inline-flex;
+            align-items: center;
+            gap: 6px;
+            width: fit-content;
+        }
+        .pulse-dot {
+            width: 6px;
+            height: 6px;
+            background: #10B981;
+            border-radius: 50%;
+            box-shadow: 0 0 6px #10B981;
+            animation: blink 1.4s infinite ease-in-out;
+        }
+        @keyframes blink {
+            0%, 100% { opacity: 1; transform: scale(1); }
+            50% { opacity: 0.4; transform: scale(0.7); }
+        }
+        .hud-controls {
+            position: absolute;
+            bottom: 14px;
+            right: 14px;
+            display: flex;
+            gap: 8px;
+            z-index: 20;
+        }
+        .btn-ctrl {
+            background: rgba(15, 23, 42, 0.85);
+            border: 1px solid rgba(51, 65, 85, 0.8);
+            color: #CBD5E1;
+            padding: 8px 12px;
+            border-radius: 8px;
+            font-size: 11px;
+            font-weight: 600;
+            cursor: pointer;
+            backdrop-filter: blur(6px);
+            transition: all 0.2s;
+            display: flex;
+            align-items: center;
+            gap: 4px;
+        }
+        .btn-ctrl:active {
+            background: #00F0FF;
+            color: #070B12;
+            border-color: #00F0FF;
+            transform: scale(0.96);
+        }
+        .node-callout {
+            position: absolute;
+            bottom: 14px;
+            left: 14px;
+            background: rgba(15, 23, 42, 0.9);
+            border: 1px solid #00F0FF;
+            box-shadow: 0 0 16px rgba(0, 240, 255, 0.25);
+            border-radius: 8px;
+            padding: 8px 12px;
+            max-width: 220px;
+            pointer-events: none;
+            z-index: 15;
+            animation: fadeIn 0.3s ease;
+        }
+        @keyframes fadeIn {
+            from { opacity: 0; transform: translateY(6px); }
+            to { opacity: 1; transform: translateY(0); }
+        }
+        .callout-title {
+            font-size: 11px;
+            font-weight: 700;
+            color: #00F0FF;
+            letter-spacing: 0.5px;
+        }
+        .callout-sub {
+            font-size: 9.5px;
+            color: #94A3B8;
+            margin-top: 2px;
+            font-family: monospace;
+        }
+        .callout-stat {
+            font-size: 9px;
+            color: #10B981;
+            margin-top: 4px;
+            font-weight: 600;
+        }
+    </style>
+</head>
+<body>
+    <div id="canvas-container">
+        <canvas id="glcanvas"></canvas>
+    </div>
+
+    <div class="hud-overlay">
+        <div class="hud-badge">
+            <div class="pulse-dot"></div>
+            <span>WebGL 3D MESH TOPOLOGY</span>
+        </div>
+        <div class="hud-badge" style="border-color: rgba(148, 163, 184, 0.2); color: #94A3B8;">
+            <span id="node-count-label">6 NODES • 8 ACTIVE LINKS</span>
+        </div>
+    </div>
+
+    <div id="node-callout" class="node-callout" style="display: none;">
+        <div id="callout-name" class="callout-title">Node Alpha Gateway</div>
+        <div id="callout-ipv6" class="callout-sub">fc00:7a91:3b14:e001::1</div>
+        <div id="callout-stat" class="callout-stat">ETX: 1.05 • 32.4 Mbps • SNR: +28dB</div>
+    </div>
+
+    <div class="hud-controls">
+        <button class="btn-ctrl" onclick="triggerTrafficBurst()">⚡ TRAFFIC</button>
+        <button class="btn-ctrl" onclick="cycleLayout()">🌐 LAYOUT</button>
+        <button class="btn-ctrl" onclick="resetCamera()">🎯 RESET</button>
+    </div>
+
+    <script>
+        // Node & Topology dataset
+        let nodes = [
+            { id: "node-alpha-gw", name: "Core Gateway AS64512", role: "GATEWAY_UPLINK", color: "#A855F7", x: 0, y: 0, z: 0, ipv6: "fc00:7a91:e001::1", etx: 1.02, speed: "120 Mbps", snr: 34 },
+            { id: "node-bravo-relay", name: "Community Relay Bravo", role: "COMMUNITY_RELAY", color: "#10B981", x: 120, y: 30, z: 60, ipv6: "fc00:7a91:e002::4", etx: 1.12, speed: "54 Mbps", snr: 27 },
+            { id: "node-charlie-dns", name: "Sovereign Root DNS", role: "SOVEREIGN_DNS", color: "#38BDF8", x: -90, y: 80, z: -40, ipv6: "fc00:7a91:e003::8", etx: 1.06, speed: "80 Mbps", snr: 31 },
+            { id: "node-delta-ipfs", name: "IPFS Cluster Storage", role: "IPFS_STORAGE", color: "#F59E0B", x: 60, y: -95, z: -70, ipv6: "fc00:7a91:e004::12", etx: 1.15, speed: "42 Mbps", snr: 25 },
+            { id: "node-echo-router", name: "Autonomous ASN Peer", role: "CORE_ROUTER", color: "#00F0FF", x: -110, y: -40, z: 90, ipv6: "fc00:7a91:e005::2", etx: 1.08, speed: "95 Mbps", snr: 30 },
+            { id: "node-foxtrot-edge", name: "Edge Mobile Client", role: "EDGE_CLIENT", color: "#EC4899", x: 40, y: 90, z: -100, ipv6: "fc00:7a91:e006::9", etx: 1.28, speed: "18 Mbps", snr: 21 }
+        ];
+
+        let links = [
+            { source: "node-alpha-gw", target: "node-bravo-relay", quality: 0.95 },
+            { source: "node-alpha-gw", target: "node-charlie-dns", quality: 0.98 },
+            { source: "node-alpha-gw", target: "node-echo-router", quality: 0.92 },
+            { source: "node-bravo-relay", target: "node-delta-ipfs", quality: 0.88 },
+            { source: "node-charlie-dns", target: "node-foxtrot-edge", quality: 0.85 },
+            { source: "node-echo-router", target: "node-delta-ipfs", quality: 0.79 },
+            { source: "node-echo-router", target: "node-bravo-relay", quality: 0.91 },
+            { source: "node-delta-ipfs", target: "node-foxtrot-edge", quality: 0.82 }
+        ];
+
+        // Animated packet particles traveling along links
+        let packets = [];
+        for (let i = 0; i < 24; i++) {
+            packets.push({
+                linkIdx: Math.floor(Math.random() * links.length),
+                progress: Math.random(),
+                speed: 0.004 + Math.random() * 0.008,
+                color: Math.random() > 0.5 ? '#00F0FF' : '#10B981',
+                size: 2.5 + Math.random() * 2
+            });
+        }
+
+        let selectedNodeId = "node-alpha-gw";
+        let autoRotate = true;
+        let layoutMode = 0; // 0: organic constellation, 1: geodesic sphere, 2: cyber ring
+
+        // Camera state in spherical coordinates
+        let camTheta = 0.4;
+        let camPhi = 0.3;
+        let camDist = 360;
+        let targetTheta = camTheta;
+        let targetPhi = camPhi;
+        let targetDist = camDist;
+
+        const canvas = document.getElementById('glcanvas');
+        const ctx = canvas.getContext('2d');
+        let width = 0;
+        let height = 0;
+
+        function resize() {
+            width = canvas.width = window.innerWidth * (window.devicePixelRatio || 1);
+            height = canvas.height = window.innerHeight * (window.devicePixelRatio || 1);
+        }
+        window.addEventListener('resize', resize);
+        resize();
+
+        // 3D vector projection helpers
+        function project3D(x, y, z, cx, cy) {
+            // Apply camera rotations
+            const cosT = Math.cos(camTheta);
+            const sinT = Math.sin(camTheta);
+            const cosP = Math.cos(camPhi);
+            const sinP = Math.sin(camPhi);
+
+            // Rotate around Y
+            let x1 = x * cosT - z * sinT;
+            let z1 = x * sinT + z * cosT;
+            let y1 = y;
+
+            // Rotate around X
+            let y2 = y1 * cosP - z1 * sinP;
+            let z2 = y1 * sinP + z1 * cosP;
+            let x2 = x1;
+
+            // Perspective division
+            const fov = 420;
+            const depth = z2 + camDist;
+            if (depth <= 10) return { visible: false, x: 0, y: 0, scale: 0, z: z2 };
+
+            const scale = fov / depth;
+            const px = cx + x2 * scale;
+            const py = cy - y2 * scale;
+
+            return { visible: true, x: px, y: py, scale: scale, depth: depth, z: z2 };
+        }
+
+        // Layout transitions
+        function applyLayout(mode) {
+            if (mode === 0) { // Constellation
+                nodes[0].x = 0; nodes[0].y = 0; nodes[0].z = 0;
+                nodes[1].x = 120; nodes[1].y = 30; nodes[1].z = 60;
+                nodes[2].x = -90; nodes[2].y = 80; nodes[2].z = -40;
+                nodes[3].x = 60; nodes[3].y = -95; nodes[3].z = -70;
+                nodes[4].x = -110; nodes[4].y = -40; nodes[4].z = 90;
+                nodes[5].x = 40; nodes[5].y = 90; nodes[5].z = -100;
+            } else if (mode === 1) { // Geodesic sphere
+                const r = 120;
+                for (let i = 0; i < nodes.length; i++) {
+                    const phi = Math.acos(-1 + (2 * i) / nodes.length);
+                    const theta = Math.sqrt(nodes.length * Math.PI) * phi;
+                    nodes[i].x = r * Math.cos(theta) * Math.sin(phi);
+                    nodes[i].y = r * Math.sin(theta) * Math.sin(phi);
+                    nodes[i].z = r * Math.cos(phi);
+                }
+            } else { // Cyber ring
+                const r = 130;
+                for (let i = 0; i < nodes.length; i++) {
+                    const angle = (i / nodes.length) * Math.PI * 2;
+                    nodes[i].x = Math.cos(angle) * r;
+                    nodes[i].y = (i % 2 === 0 ? 30 : -30);
+                    nodes[i].z = Math.sin(angle) * r;
+                }
+            }
+        }
+
+        function cycleLayout() {
+            layoutMode = (layoutMode + 1) % 3;
+            applyLayout(layoutMode);
+            triggerTrafficBurst();
+        }
+
+        function resetCamera() {
+            targetTheta = 0.4;
+            targetPhi = 0.3;
+            targetDist = 360;
+            autoRotate = true;
+        }
+
+        function triggerTrafficBurst() {
+            for (let i = 0; i < 30; i++) {
+                packets.push({
+                    linkIdx: Math.floor(Math.random() * links.length),
+                    progress: 0,
+                    speed: 0.015 + Math.random() * 0.015,
+                    color: '#00F0FF',
+                    size: 4 + Math.random() * 2
+                });
+            }
+        }
+
+        // Touch & pointer interaction for rotation, zoom, selection
+        let isDragging = false;
+        let lastX = 0;
+        let lastY = 0;
+        let pinchDist = 0;
+        let hasMoved = false;
+
+        window.addEventListener('touchstart', (e) => {
+            autoRotate = false;
+            hasMoved = false;
+            if (e.touches.length === 1) {
+                isDragging = true;
+                lastX = e.touches[0].clientX;
+                lastY = e.touches[0].clientY;
+            } else if (e.touches.length === 2) {
+                isDragging = false;
+                const dx = e.touches[0].clientX - e.touches[1].clientX;
+                const dy = e.touches[0].clientY - e.touches[1].clientY;
+                pinchDist = Math.hypot(dx, dy);
+            }
+        }, { passive: false });
+
+        window.addEventListener('touchmove', (e) => {
+            if (e.touches.length === 1 && isDragging) {
+                const curX = e.touches[0].clientX;
+                const curY = e.touches[0].clientY;
+                const dx = curX - lastX;
+                const dy = curY - lastY;
+                if (Math.abs(dx) > 3 || Math.abs(dy) > 3) hasMoved = true;
+                targetTheta += dx * 0.008;
+                targetPhi = Math.max(-1.4, Math.min(1.4, targetPhi + dy * 0.008));
+                lastX = curX;
+                lastY = curY;
+            } else if (e.touches.length === 2) {
+                const dx = e.touches[0].clientX - e.touches[1].clientX;
+                const dy = e.touches[0].clientY - e.touches[1].clientY;
+                const curDist = Math.hypot(dx, dy);
+                const delta = curDist - pinchDist;
+                targetDist = Math.max(160, Math.min(650, targetDist - delta * 0.6));
+                pinchDist = curDist;
+                hasMoved = true;
+            }
+        }, { passive: false });
+
+        window.addEventListener('touchend', (e) => {
+            if (!hasMoved && e.changedTouches.length === 1) {
+                const touch = e.changedTouches[0];
+                handleTap(touch.clientX, touch.clientY);
+            }
+            if (e.touches.length === 0) isDragging = false;
+        });
+
+        // Mouse fallbacks
+        window.addEventListener('mousedown', (e) => {
+            autoRotate = false;
+            hasMoved = false;
+            isDragging = true;
+            lastX = e.clientX;
+            lastY = e.clientY;
+        });
+        window.addEventListener('mousemove', (e) => {
+            if (isDragging) {
+                const dx = e.clientX - lastX;
+                const dy = e.clientY - lastY;
+                if (Math.abs(dx) > 2 || Math.abs(dy) > 2) hasMoved = true;
+                targetTheta += dx * 0.008;
+                targetPhi = Math.max(-1.4, Math.min(1.4, targetPhi + dy * 0.008));
+                lastX = e.clientX;
+                lastY = e.clientY;
+            }
+        });
+        window.addEventListener('mouseup', (e) => {
+            if (!hasMoved) handleTap(e.clientX, e.clientY);
+            isDragging = false;
+        });
+        window.addEventListener('wheel', (e) => {
+            targetDist = Math.max(160, Math.min(650, targetDist + e.deltaY * 0.4));
+        });
+
+        function handleTap(screenX, screenY) {
+            const cx = width / 2;
+            const cy = height / 2;
+            const scaleFactor = (window.devicePixelRatio || 1);
+            const tapX = screenX * scaleFactor;
+            const tapY = screenY * scaleFactor;
+
+            let closest = null;
+            let minDist = 40 * scaleFactor;
+
+            for (let node of nodes) {
+                const proj = project3D(node.x, node.y, node.z, cx, cy);
+                if (proj.visible) {
+                    const dist = Math.hypot(proj.x - tapX, proj.y - tapY);
+                    if (dist < minDist) {
+                        minDist = dist;
+                        closest = node;
+                    }
+                }
+            }
+
+            if (closest) {
+                selectNode(closest.id);
+            }
+        }
+
+        function selectNode(id) {
+            selectedNodeId = id;
+            const node = nodes.find(n => n.id === id);
+            if (node) {
+                const callout = document.getElementById('node-callout');
+                document.getElementById('callout-name').innerText = node.name;
+                document.getElementById('callout-ipv6').innerText = node.ipv6;
+                document.getElementById('callout-stat').innerText = `ETX: ${node.etx} • ${node.speed} • SNR: +${node.snr}dB`;
+                callout.style.display = 'block';
+
+                if (window.AndroidBridge && window.AndroidBridge.onNodeSelected) {
+                    window.AndroidBridge.onNodeSelected(node.id);
+                }
+            }
+        }
+
+        // Kotlin Bridge interface methods
+        window.selectMeshNode = function(id) {
+            selectNode(id);
+        };
+        window.setMeshLayout = function(type) {
+            if (type === 'constellation') applyLayout(0);
+            else if (type === 'geodesic') applyLayout(1);
+            else if (type === 'ring') applyLayout(2);
+        };
+        window.triggerTrafficBurst = triggerTrafficBurst;
+
+        // Render Loop
+        let animTime = 0;
+        function render() {
+            animTime += 0.016;
+
+            if (autoRotate) {
+                targetTheta += 0.004;
+            }
+
+            // Smooth damping
+            camTheta += (targetTheta - camTheta) * 0.1;
+            camPhi += (targetPhi - camPhi) * 0.1;
+            camDist += (targetDist - camDist) * 0.1;
+
+            const cx = width / 2;
+            const cy = height / 2;
+            const dpr = (window.devicePixelRatio || 1);
+
+            ctx.clearRect(0, 0, width, height);
+
+            // Subtle background radial cyber glow
+            const bgGrad = ctx.createRadialGradient(cx, cy, 40 * dpr, cx, cy, width * 0.7);
+            bgGrad.addColorStop(0, '#0E1729');
+            bgGrad.addColorStop(1, '#070B12');
+            ctx.fillStyle = bgGrad;
+            ctx.fillRect(0, 0, width, height);
+
+            // Draw 3D coordinate orbital grid rings
+            ctx.save();
+            ctx.strokeStyle = 'rgba(0, 240, 255, 0.07)';
+            ctx.lineWidth = 1 * dpr;
+            const gridProj1 = project3D(0, 0, 0, cx, cy);
+            if (gridProj1.visible) {
+                const rad = 140 * gridProj1.scale;
+                ctx.beginPath();
+                ctx.ellipse(gridProj1.x, gridProj1.y, rad, rad * 0.4, camTheta, 0, Math.PI * 2);
+                ctx.stroke();
+
+                const rad2 = 220 * gridProj1.scale;
+                ctx.beginPath();
+                ctx.ellipse(gridProj1.x, gridProj1.y, rad2, rad2 * 0.4, camTheta, 0, Math.PI * 2);
+                ctx.stroke();
+            }
+            ctx.restore();
+
+            // Project all nodes
+            let projectedNodes = {};
+            for (let node of nodes) {
+                projectedNodes[node.id] = project3D(node.x, node.y, node.z, cx, cy);
+            }
+
+            // Draw links
+            for (let link of links) {
+                const p1 = projectedNodes[link.source];
+                const p2 = projectedNodes[link.target];
+                if (!p1.visible || !p2.visible) continue;
+
+                ctx.save();
+                ctx.beginPath();
+                ctx.moveTo(p1.x, p1.y);
+                ctx.lineTo(p2.x, p2.y);
+
+                // Highlight if connected to selected node
+                const isConnectedToSel = (link.source === selectedNodeId || link.target === selectedNodeId);
+                if (isConnectedToSel) {
+                    ctx.strokeStyle = 'rgba(0, 240, 255, 0.85)';
+                    ctx.lineWidth = 2.4 * dpr;
+                    ctx.shadowColor = '#00F0FF';
+                    ctx.shadowBlur = 10 * dpr;
+                } else {
+                    ctx.strokeStyle = 'rgba(56, 189, 248, 0.28)';
+                    ctx.lineWidth = 1.2 * dpr;
+                }
+                ctx.stroke();
+                ctx.restore();
+            }
+
+            // Draw packet pulses
+            for (let i = packets.length - 1; i >= 0; i--) {
+                let p = packets[i];
+                p.progress += p.speed;
+                if (p.progress > 1) {
+                    p.progress = 0;
+                    p.linkIdx = Math.floor(Math.random() * links.length);
+                }
+
+                const link = links[p.linkIdx];
+                const p1 = projectedNodes[link.source];
+                const p2 = projectedNodes[link.target];
+                if (!p1.visible || !p2.visible) continue;
+
+                const curX = p1.x + (p2.x - p1.x) * p.progress;
+                const curY = p1.y + (p2.y - p1.y) * p.progress;
+
+                ctx.save();
+                ctx.beginPath();
+                ctx.arc(curX, curY, p.size * dpr, 0, Math.PI * 2);
+                ctx.fillStyle = p.color;
+                ctx.shadowColor = p.color;
+                ctx.shadowBlur = 8 * dpr;
+                ctx.fill();
+                ctx.restore();
+            }
+
+            // Sort nodes by depth for correct 3D rendering order (back to front)
+            let sortedNodes = [...nodes].sort((a, b) => projectedNodes[b.id].depth - projectedNodes[a.id].depth);
+
+            for (let node of sortedNodes) {
+                const proj = projectedNodes[node.id];
+                if (!proj.visible) continue;
+
+                const isSelected = (node.id === selectedNodeId);
+                const baseRadius = (isSelected ? 14 : 9) * proj.scale * dpr;
+
+                ctx.save();
+
+                // Outer halo glow
+                ctx.beginPath();
+                ctx.arc(proj.x, proj.y, baseRadius * 2.2, 0, Math.PI * 2);
+                const haloGrad = ctx.createRadialGradient(proj.x, proj.y, baseRadius * 0.5, proj.x, proj.y, baseRadius * 2.2);
+                haloGrad.addColorStop(0, node.color + (isSelected ? '88' : '33'));
+                haloGrad.addColorStop(1, 'transparent');
+                ctx.fillStyle = haloGrad;
+                ctx.fill();
+
+                // Rotating targeting reticle for selected node
+                if (isSelected) {
+                    ctx.save();
+                    ctx.translate(proj.x, proj.y);
+                    ctx.rotate(animTime * 1.5);
+                    ctx.strokeStyle = '#00F0FF';
+                    ctx.lineWidth = 1.8 * dpr;
+                    ctx.beginPath();
+                    ctx.arc(0, 0, baseRadius * 2.0, 0, Math.PI * 0.7);
+                    ctx.stroke();
+                    ctx.beginPath();
+                    ctx.arc(0, 0, baseRadius * 2.0, Math.PI, Math.PI * 1.7);
+                    ctx.stroke();
+                    ctx.restore();
+                }
+
+                // Core Node sphere
+                ctx.beginPath();
+                ctx.arc(proj.x, proj.y, baseRadius, 0, Math.PI * 2);
+                ctx.fillStyle = node.color;
+                ctx.shadowColor = node.color;
+                ctx.shadowBlur = (isSelected ? 16 : 8) * dpr;
+                ctx.fill();
+
+                // Inner bright specular highlight
+                ctx.beginPath();
+                ctx.arc(proj.x - baseRadius * 0.3, proj.y - baseRadius * 0.3, baseRadius * 0.35, 0, Math.PI * 2);
+                ctx.fillStyle = 'rgba(255, 255, 255, 0.75)';
+                ctx.fill();
+
+                // 3D Billboard text label
+                ctx.font = `600 ${Math.max(9, Math.min(13, 11 * proj.scale)) * dpr}px sans-serif`;
+                ctx.fillStyle = isSelected ? '#FFFFFF' : '#CBD5E1';
+                ctx.textAlign = 'center';
+                ctx.shadowColor = '#000000';
+                ctx.shadowBlur = 6 * dpr;
+                ctx.fillText(node.name, proj.x, proj.y + baseRadius + 14 * dpr);
+
+                ctx.font = `500 ${Math.max(8, Math.min(11, 9 * proj.scale)) * dpr}px monospace`;
+                ctx.fillStyle = '#00F0FF';
+                ctx.fillText(node.ipv6, proj.x, proj.y + baseRadius + 26 * dpr);
+
+                ctx.restore();
+            }
+
+            requestAnimationFrame(render);
+        }
+
+        // Start render loop and initial selection
+        requestAnimationFrame(render);
+        selectNode("node-alpha-gw");
+    </script>
+</body>
+</html>

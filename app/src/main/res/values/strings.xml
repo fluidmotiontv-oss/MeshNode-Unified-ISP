@@ -1,0 +1,5 @@
+<resources>
+    <string name="app_name">Sovereign Mesh</string>
+    <string name="node_status_online">NODE ONLINE</string>
+    <string name="node_status_offline">NODE OFFLINE</string>
+</resources>
